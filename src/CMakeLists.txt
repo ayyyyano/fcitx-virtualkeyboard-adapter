@@ -1,5 +1,5 @@
 add_library(virtualkeyboardadapter MODULE
-	VirtualKeyboardAdapter.cpp)
+	VirtualKeyboardAdapter.cpp TouchFocusObserver.cpp)
 
 target_link_libraries(virtualkeyboardadapter
 	Fcitx5::Core

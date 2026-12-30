@@ -11,6 +11,7 @@
 #include <fcitx/instance.h>
 #include <fcitx/userinterface.h>
 #include <memory>
+#include "TouchFocusObserver.hpp"
 
 #ifndef _FCITX5_VIRTUALKEYBOARDADAPTER_H_
     #define _FCITX5_VIRTUALKEYBOARDADAPTER_H_
@@ -33,6 +34,9 @@ FCITX_CONFIGURATION(
         "DeactivateCmd",
         "Command to deactivate virtual keyboard",
         "notify-send '[fcitx-virtual-keyboard-adapter] please set an on-deactivate command'",
+    };
+    fcitx::Option<bool> touchMode {
+        this, "TouchMode", "Report text focus for the touchscreen controller", false,
     };
     // (useless comment to hack clang-format. yes really.)
 );
@@ -78,10 +82,12 @@ class VirtualKeyboardAdapter: public fcitx::AddonInstance {
     std::unique_ptr<fcitx::EventSourceTime> debouncer;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> activationWatcher;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> deactivationWatcher;
+    std::unique_ptr<TouchFocusObserver> touchObserver;
 
     void onActivate(fcitx::Event&);
     void onDeactivate(fcitx::Event&);
     void onDebounceComplete(uint64_t usec);
+    void updateTouchMode();
 
     static constexpr char configFile[] = "conf/virtualkeyboardadapter.conf";
 
@@ -89,11 +95,13 @@ class VirtualKeyboardAdapter: public fcitx::AddonInstance {
 
     void reloadConfig() override {
         fcitx::readAsIni(this->config, configFile);
+        updateTouchMode();
     }
 
     void setConfig(const fcitx::RawConfig& config_) override {
         this->config.load(config_, true);
         fcitx::safeSaveAsIni(this->config, configFile);
+        updateTouchMode();
     }
 };
 

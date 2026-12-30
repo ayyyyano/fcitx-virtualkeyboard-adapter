@@ -1,0 +1,14 @@
+[Unit]
+Description=Touchscreen events for the Fcitx5 and wvkbd adapter
+PartOf=hyprland-session.target
+Wants=wvkbd.service
+After=graphical-session.target wvkbd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python %h/.local/lib/touch-osk-adapter/touch_bridge.py
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=hyprland-session.target

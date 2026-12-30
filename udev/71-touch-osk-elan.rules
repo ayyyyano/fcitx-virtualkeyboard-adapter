@@ -1,0 +1,2 @@
+# Grant the active local session access to the Flow Z13 touchscreen event device.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{ID_INPUT_KEYBOARD}!="1", ATTRS{name}=="ELAN9008:00 04F3:43C7", TAG+="uaccess"

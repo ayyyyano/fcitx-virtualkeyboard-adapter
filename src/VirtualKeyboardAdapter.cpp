@@ -7,6 +7,8 @@
 FCITX_ADDON_FACTORY(VirtualKeyboardAdapterFactory);
 
 void VirtualKeyboardAdapter::onActivate(fcitx::Event& event) {
+    if (touchObserver)
+        return;
     switch (this->activeDebounce) {
     case NONE:
         this->debouncer->setEnabled(true);
@@ -24,6 +26,8 @@ void VirtualKeyboardAdapter::onActivate(fcitx::Event& event) {
 }
 
 void VirtualKeyboardAdapter::onDeactivate(fcitx::Event& event) {
+    if (touchObserver)
+        return;
     switch (this->activeDebounce) {
     case NONE:
         this->debouncer->setEnabled(true);
@@ -54,4 +58,14 @@ void VirtualKeyboardAdapter::onDebounceComplete(uint64_t) {
         break;
     }
     this->activeDebounce = NONE;
+}
+
+void VirtualKeyboardAdapter::updateTouchMode() {
+    if (config.touchMode.value() && !touchObserver) {
+        debouncer->setEnabled(false);
+        activeDebounce = NONE;
+        touchObserver = std::make_unique<TouchFocusObserver>(instance);
+    } else if (!config.touchMode.value()) {
+        touchObserver.reset();
+    }
 }
