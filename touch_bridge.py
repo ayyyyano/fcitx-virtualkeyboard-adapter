@@ -66,20 +66,22 @@ class Desktop:
     window: dict
     transform: int
     output: str
+    xwayland_zero_scaling: bool = False
 
     @classmethod
     def read(cls):
         query = ('monitors;layers;activewindow;getoption input:touchdevice:transform;'
-                 'getoption input:touchdevice:output')
+                 'getoption input:touchdevice:output;getoption xwayland:force_zero_scaling')
         data = command('/usr/bin/hyprctl', '-j', '--batch', query).lstrip()
         values = []
         decode = json.JSONDecoder().raw_decode
-        for _ in range(5):
+        for _ in range(6):
             value, offset = decode(data)
             values.append(value)
             data = data[offset:].lstrip()
-        monitors, layers, window, transform, output = values
-        return cls(monitors, layers, window, transform.get('int', 0), output.get('str', ''))
+        monitors, layers, window, transform, output, xwayland = values
+        return cls(monitors, layers, window, transform.get('int', 0), output.get('str', ''),
+                   xwayland.get('bool', False))
 
     def point(self, normalized, output):
         output = output or self.output
@@ -146,7 +148,8 @@ def classify_tap(point, desktop, focus):
     return Tap(point, 'hide' if boxes else 'show', desktop.window.get('address'), focus)
 
 
-def matches_editor(tap, window, focus):
+def matches_editor(tap, desktop, focus, last_caret=None):
+    window = desktop.window
     if not focus or not window.get('address') or bool(window.get('xwayland')) != focus.x11:
         return False
     location, size = window.get('at'), window.get('size')
@@ -166,8 +169,29 @@ def matches_editor(tap, window, focus):
         # Some clients report text focus without providing a caret rectangle.
         return True
     _, y = tap.point
-    return any(caret_y - 20 <= line <= caret_y + caret_height + 20
-               for line in (y, y - location[1]))
+    origin_y, scale = 0, 1
+    if focus.x11:
+        monitor = next((m for m in desktop.monitors if m.get('id') == window.get('monitor')), None)
+        if monitor:
+            # Hyprland places every XWayland output at y=0. With force_zero_scaling,
+            # its X11 positions and sizes use physical pixels.
+            origin_y = monitor['y']
+            if desktop.xwayland_zero_scaling:
+                scale = monitor['scale']
+        # An X11 client can leave its screen-relative caret at the old position
+        # when the dock changes the tiled window's height. Track a caret near
+        # the bottom edge through that resize until the client publishes it again.
+        if last_caret:
+            old_window, old_focus = last_caret
+            if (focus == old_focus and window['address'] == old_window['address']
+                    and window.get('monitor') == old_window.get('monitor')):
+                old_bottom = old_window['at'][1] + old_window['size'][1]
+                bottom = location[1] + size[1]
+                if 0 <= old_bottom - (origin_y + caret_y / scale) <= 32:
+                    caret_y += (bottom - old_bottom) * scale
+    tolerance = 20 * scale
+    return any(caret_y - tolerance <= line * scale <= caret_y + caret_height + tolerance
+               for line in (y - origin_y, y - location[1]))
 
 
 class TapTracker:
@@ -204,6 +228,7 @@ class Controller:
         self.tracker = TapTracker()
         self.tap = None
         self.pending = None
+        self.last_caret = None
 
     def event(self, line):
         fields = line.split()
@@ -239,11 +264,19 @@ class Controller:
         self.pending = None
         if session_locked():
             return
-        if tap.touch_mode == 'hide':
-            self.signal('SIGUSR1', 'hide after outside tap')
-            return
         desktop = Desktop.read()
-        if not desktop.keyboard_boxes() and matches_editor(tap, desktop.window, Focus.read(self.focus_path)):
+        visible = bool(desktop.keyboard_boxes())
+        focus = Focus.read(self.focus_path)
+        editor_tap = matches_editor(tap, desktop, focus, self.last_caret)
+        window = desktop.window
+        if not focus or not window.get('at') or not window.get('size'):
+            self.last_caret = None
+        elif (not self.last_caret or self.last_caret[1] != focus
+              or self.last_caret[0].get('address') != window.get('address')):
+            self.last_caret = (window, focus)
+        if tap.touch_mode == 'hide' and visible and not editor_tap:
+            self.signal('SIGUSR1', 'hide after outside tap')
+        elif tap.touch_mode == 'show' and not visible and editor_tap:
             self.signal('SIGUSR2', 'show after text-field tap')
 
     def signal(self, signum, message):

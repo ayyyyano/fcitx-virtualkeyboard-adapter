@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
@@ -6,8 +7,8 @@ from unittest.mock import patch
 from touch_bridge import Controller, Desktop, Focus, TapTracker, classify_tap, matches_editor, touchscreen_devices
 
 
-MONITOR = {'name': 'eDP-1', 'x': 0, 'y': 0, 'width': 2560, 'height': 1600, 'scale': 1.6}
-WINDOW = {'address': 'editor', 'xwayland': False, 'at': (0, 50), 'size': (1600, 950)}
+MONITOR = {'id': 0, 'name': 'eDP-1', 'x': 0, 'y': 0, 'width': 2560, 'height': 1600, 'scale': 1.6}
+WINDOW = {'address': 'editor', 'monitor': 0, 'xwayland': False, 'at': (0, 50), 'size': (1600, 950)}
 FOCUSED = Focus(500, 3, False, (100, 450, 0, 24))
 
 
@@ -32,14 +33,32 @@ class TouchBridgeTests(unittest.TestCase):
         self.assertEqual(classify_tap((500, 500), desktop(True), FOCUSED).touch_mode, 'hide')
         tap = classify_tap((500, 500), desktop(), FOCUSED)
         self.assertEqual(tap.touch_mode, 'show')
-        self.assertTrue(matches_editor(tap, WINDOW, FOCUSED))
-        self.assertFalse(matches_editor(tap, WINDOW, None))
-        self.assertFalse(matches_editor(tap, {**WINDOW, 'xwayland': True}, FOCUSED))
+        self.assertTrue(matches_editor(tap, desktop(), FOCUSED))
+        self.assertFalse(matches_editor(tap, desktop(), None))
+        self.assertFalse(matches_editor(tap, replace(desktop(), window={**WINDOW, 'xwayland': True}), FOCUSED))
         same_editor_outside_line = classify_tap((500, 240), desktop(), FOCUSED)
-        self.assertFalse(matches_editor(same_editor_outside_line, WINDOW, FOCUSED))
+        self.assertFalse(matches_editor(same_editor_outside_line, desktop(), FOCUSED))
         no_caret = Focus(500, 3, False, (0, 0, 0, 0))
-        self.assertTrue(matches_editor(tap, WINDOW, no_caret))
-        self.assertFalse(matches_editor(tap, {**WINDOW, 'address': 'other'}, no_caret))
+        self.assertTrue(matches_editor(tap, desktop(), no_caret))
+        self.assertFalse(matches_editor(tap, replace(desktop(), window={**WINDOW, 'address': 'other'}), no_caret))
+
+    def test_xwayland_caret_uses_monitor_pixel_coordinates(self):
+        screen = replace(desktop(True), monitors=[{**MONITOR, 'y': 200}],
+                         window={**WINDOW, 'xwayland': True, 'at': (0, 250)},
+                         xwayland_zero_scaling=True)
+        focus = Focus(500, 3, True, (100, 448, 0, 32))
+        self.assertTrue(matches_editor(classify_tap((500, 485), screen, focus), screen, focus))
+        self.assertFalse(matches_editor(classify_tap((500, 350), screen, focus), screen, focus))
+
+    def test_xwayland_bottom_caret_follows_resize_until_refreshed(self):
+        window = {**WINDOW, 'xwayland': True, 'size': (1600, 530)}
+        screen = replace(desktop(True), window=window, xwayland_zero_scaling=True)
+        old_window = {**window, 'size': (1600, 950)}
+        focus = Focus(500, 3, True, (100, 1568, 0, 24))
+        self.assertTrue(matches_editor(classify_tap((500, 555), screen, focus), screen,
+                                       focus, (old_window, focus)))
+        self.assertFalse(matches_editor(classify_tap((500, 350), screen, focus), screen,
+                                        focus, (old_window, focus)))
 
     def test_drag_and_multitouch_do_not_toggle(self):
         tracker = TapTracker()
@@ -83,6 +102,15 @@ class TouchBridgeTests(unittest.TestCase):
                     controller.event('down event3 0 .5 .8')
                     controller.event('up event3 0 0 0')
                     controller.settle()
+                    signal.assert_not_called()
+                    controller.event('down event3 0 .5 .5')
+                    controller.event('up event3 0 0 0')
+                    controller.settle()
+                    signal.assert_not_called()
+                    controller.event('down event3 0 .5 .4')
+                    controller.event('up event3 0 0 0')
+                    with patch('touch_bridge.Focus.read', return_value=Focus(500, 4, False, (100, 400, 0, 24))):
+                        controller.settle()
                     signal.assert_not_called()
                     controller.event('down event3 0 .5 .4')
                     controller.event('up event3 0 0 0')
